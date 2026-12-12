@@ -108,6 +108,86 @@ export async function walk(page, model, lab, origin) {
   await click('[data-unit-detail="iris-east"]');
   await wait('[data-unit="iris-east"]');
   assert.deepEqual(model.inspect('iris-east').counters,{supported:4,total:6,available:4});
+
+  phase('handover');
+  await desk('north');
+  await wait('[data-device="iris-east"]');
+  await click('[data-device="iris-east"]');
+  await wait('[data-trial]');
+  assert.equal(model.work('north').revision,5);
+  await find('[name="target"]').selectOption('south');
+  await click('[data-handover]');
+  await wait('[data-transit="iris-east"]');
+  assert.equal(model.work('north').state,'handover');
+  assert.equal(model.work('north').target,'south');
+  assert.deepEqual(model.inspect('iris-east').holder.target,{id:'south',name:'南桌体验位'});
+  for (const id of ['south','wide'])
+    assert.equal(model.devices(id,'captions').find(row=>row.id==='iris-east').ready,false);
+  await desk('south');
+  await wait('[data-incoming="iris-east"]');
+  assert.equal(await find('[data-device="iris-east"]').isDisabled(),true);
+
+  phase('receive');
+  const accepting=origin+'/api/room/south/accept';
+  let accepts=0;
+  await page.route(accepting,async route=>{
+    if(accepts++) return route.continue();
+    const original=await route.fetch();
+    assert.equal(original.status(),201);
+    await route.abort('failed');
+  });
+  await click('[data-accept="iris-east"]');
+  await page.getByText('办理回执暂未收到。').waitFor();
+  assert.equal(model.work('north').state,'idle');
+  await page.getByRole('button',{name:'重新确认'}).click();
+  await page.getByText('已取回原回执。').waitFor();
+  await page.unroute(accepting);
+  assert.equal(model.inspect('iris-east').holder,null);
+  await wait('[data-room="south"][data-revision="3"]');
+  await wait('[data-device="iris-east"]');
+  assert.equal(await find('[data-device="iris-east"]').isEnabled(),true);
+
+  phase('sendback');
+  await desk('north');
+  await wait('[data-device="iris-east"]');
+  await click('[data-device="iris-east"]');
+  await wait('[data-trial]');
+  await find('[name="target"]').selectOption('south');
+  await click('[data-handover]');
+  await wait('[data-transit="iris-east"]');
+  await desk('south');
+  await wait('[data-incoming="iris-east"]');
+  await click('[data-return="iris-east"]');
+  await wait('[data-room="south"][data-revision="4"]');
+  await wait('[data-device="iris-east"]');
+  assert.equal(await find('[data-device="iris-east"]').isDisabled(),true);
+  assert.equal(model.work('north').state,'held');
+  assert.equal(model.work('north').device,'iris-east');
+  assert.deepEqual(model.work('north').window,{from:0,through:24});
+  assert.equal(model.inspect('iris-east').holder.id,'north');
+  await desk('north');
+  await wait('[data-trial]');
+  await click('[data-cancel]');
+  await wait('[data-device="iris-east"]');
+  assert.equal(model.work('north').state,'idle');
+  assert.equal(model.inspect('iris-east').holder,null);
+
+  phase('trace');
+  await desk('north');
+  await page.getByRole('button',{name:'办理流水'}).click();
+  await wait('[data-timeline="north"]');
+  assert.deepEqual(model.timeline('north').map(row=>row.kind),
+    ['choose','window','window','sign','choose','handover','accept','choose','handover','return','cancel']);
+  await desk('south');
+  await page.getByRole('button',{name:'办理流水'}).click();
+  await wait('[data-timeline="south"]');
+  assert.deepEqual(model.timeline('south').map(row=>row.kind),['choose','sign','accept','return']);
+  await click('#archive');
+  await wait('[data-archive]');
+  await click('[data-detail="north-4"]');
+  await wait('[data-record="north-4"]');
+  assert.equal(model.signed('north-4').desk,'north');
+  assert.equal(model.signed('north-4').summary.counts.valid,4);
   await page.waitForLoadState('networkidle');
   const end=await lab.metrics();
   return {

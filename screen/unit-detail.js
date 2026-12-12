@@ -6,6 +6,12 @@ function status(entry) {
   return entry.reasons.join('、');
 }
 
+function location(unit) {
+  if (!unit.holder) return '目前在柜';
+  if (unit.holder.target) return '正在从 '+unit.holder.name+' 交接至 '+unit.holder.target.name;
+  return '当前在 '+unit.holder.name+' 试用';
+}
+
 function meter(unit) {
   const available=unit.counters.available;
   const total=unit.counters.total;
@@ -33,7 +39,7 @@ export function showUnit(host,unit) {
   host.replaceChildren(
     heading(2,unit.title,{'data-unit':unit.id}),
     p('佩戴范围 '+low+' 至 '+high),
-    p(unit.holder?'当前在 '+unit.holder.name+' 试用':'目前在柜'),
+    p(location(unit)),
     meter(unit),
     node('div',{class:'inspection-layout'},...desks),
   );

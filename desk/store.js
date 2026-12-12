@@ -71,10 +71,12 @@ export function openStore(path) {
         ensure(old.signature===signature,409,'different_order','操作号已用于另一项办理');
         return {...decode(old),reused:true};
       }
-      const {next,document}=transition(group(id));
+      const {next,document,peers=[]}=transition(group(id),group);
       if (document) record.run(document.code,JSON.stringify(document));
       updateDesk.run(JSON.stringify(next),id);
-      const response={id,state:next.state,revision:next.revision,record:document?.code??null};
+      for (const peer of peers) updateDesk.run(JSON.stringify(peer.next),peer.id);
+      const response={id,state:next.state,revision:next.revision,record:document?.code??null,
+        ...(peers.length?{peers:peers.map(peer=>({id:peer.id,state:peer.next.state,revision:peer.next.revision}))}:{})};
       order.run(key,signature,JSON.stringify(response));
       return {...response,reused:false};
     });

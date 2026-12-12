@@ -85,6 +85,31 @@ test('browser API handles short sampling, stale writes, downloads and absence of
   assert.equal(await response.text(),model.printable('north-4'));
 });
 
+test('HTTP handover locks the unit, settles both desks and replays the acceptance receipt',async t=>{
+  const {model,post,send}=await application(t);
+  assert.equal((await post('north','choose','handover-choose',{device:'iris-east',scenario:'captions',revision:0})).status,201);
+  const handed=await post('north','handover','handover-register',{target:'south',revision:1});
+  assert.equal(handed.status,201);
+  assert.equal(handed.body.state,'handover');
+  const blocked=await post('south','choose','handover-blocked',{device:'iris-east',scenario:'captions',revision:0});
+  assert.equal(blocked.status,409);
+  assert.equal(blocked.body.code,'compatibility');
+  const premature=await post('wide','accept','handover-wide',{source:'north',device:'iris-east',revision:0});
+  assert.equal(premature.status,409);
+  assert.equal(premature.body.code,'path');
+  const accepted=await post('south','accept','handover-accept',{source:'north',device:'iris-east',revision:0});
+  assert.equal(accepted.status,201);
+  assert.deepEqual(accepted.body.peers,[{id:'north',state:'idle',revision:3}]);
+  const replay=await post('south','accept','handover-accept',{source:'north',device:'iris-east',revision:0});
+  assert.equal(replay.status,200);
+  assert.deepEqual(replay.body,{...accepted.body,reused:true});
+  const work=await send('/api/room/north');
+  assert.equal(work.body.state,'idle');
+  assert.equal(model.inspect('iris-east').holder,null);
+  const incoming=await send('/api/room/south');
+  assert.deepEqual(incoming.body.incoming,[]);
+});
+
 test('public API reports user-facing status without writing an unrecognized operation',async t=>{
   const {model,send,post}=await application(t);
   for(const [path,status,code] of [

@@ -75,16 +75,31 @@ try {
   const split=await visit('split');
   assert.deepEqual(split.outcome,single.outcome);
   assert.ok(split.buckets.entry.script.wire<single.buckets.entry.script.wire*.7);
-  const report={chromium:browser.version(),standard,single,split};
+  const handover={};
+  for(const [variant,value] of Object.entries({single,split})) {
+    const window=value.waterfall.filter(row=>row.phase==='handover'||row.phase==='receive');
+    const wire=window.reduce((sum,row)=>sum+row.wire,0);
+    assert.ok(wire<=15000,variant+' 交接环节新增传输 '+wire+' 字节，超出 15000 预算');
+    assert.deepEqual(window.filter(row=>row.path.endsWith('/sample')).map(row=>row.path),[],
+      variant+' 交接环节不应加载体验采样');
+    assert.deepEqual(window.filter(row=>row.path.startsWith('/api/room/wide')).map(row=>row.path),[],
+      variant+' 交接环节不应读取无关柜台');
+    handover[variant]={wire,requests:window.length};
+  }
+  const basis=split.outcome.records.find(row=>row.code==='north-4');
+  assert.equal(basis.desk,'north');
+  assert.equal(basis.summary.counts.valid,4);
+  const report={chromium:browser.version(),standard,handover,single,split};
   const folder=resolve(process.env.BENCH_REPORT||'dist/report');
   await mkdir(folder,{recursive:true});
   await writeFile(resolve(folder,'traffic.json'),JSON.stringify(report,null,2)+'\n');
   await writeFile(resolve(folder,'comparison.md'),markdown(report));
   for(const [variant,value] of Object.entries({single,split})) {
     console.log(variant,JSON.stringify({startup:value.buckets.entry,phases:value.buckets,layout:value.layout,
+      handover:handover[variant],
       comparison:value.outcome.comparison.rates,records:value.outcome.records.length,requests:value.waterfall.length}));
   }
-  console.log('分阶段流量、真实领用冲突、丢失回执、双记录对照均通过');
+  console.log('分阶段流量、真实领用冲突、丢失回执、双记录对照、在途交接与退回均通过');
 } finally {
   await browser.close();
 }

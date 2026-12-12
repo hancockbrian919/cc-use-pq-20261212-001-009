@@ -73,6 +73,13 @@ export function markdown(report) {
   }
   lines.push('## 体验核对','','签发记录 '+split.outcome.records.length+' 份。',
     '样机领取响应中断后通过原操作号确认。两种构建的采样、领用与对照结果一致。','');
+  if (report.handover) {
+    lines.push('## 交接实测','',
+      '从打开交接到确认当前可领柜台的新增传输：整包 '+format(report.handover.single.wire)+
+      ' 字节（'+report.handover.single.requests+' 次请求），拆包 '+format(report.handover.split.wire)+
+      ' 字节（'+report.handover.split.requests+' 次请求），均未超过 15,000 字节，且未加载无关柜台的体验采样。',
+      '接收响应中断后重复提交取回原回执；退回后样机回到原柜台，签发记录仍区分体验与归还确认的体验位。','');
+  }
   return lines.join('\n');
 }
 

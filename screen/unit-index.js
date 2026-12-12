@@ -16,7 +16,7 @@ function information(unit) {
     },
     {
       label:'使用状态',
-      value:unit.holder?.name??'在柜',
+      value:unit.holder?(unit.holder.target?unit.holder.name+' 交接至 '+unit.holder.target.name:unit.holder.name):'在柜',
     },
     {
       label:'电量',

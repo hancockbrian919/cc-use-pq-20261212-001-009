@@ -43,6 +43,9 @@ function operator(model,room) {
     window:(from,through)=>run('window',{from,through}),
     cancel:()=>run('cancel'),
     sign:()=>run('sign'),
+    handover:target=>run('handover',{target}),
+    accept:(source,device='iris-east')=>run('accept',{source,device}),
+    sendBack:(source,device)=>run('return',source?{source,device}:{}),
   };
 }
 
@@ -389,4 +392,207 @@ test('revision checks and receipt survive a reopen on the native SQLite database
   assert.equal(last.inspect('iris-east').holder,null);
   assert.equal(last.dispatch('north','sign','persist-sign',{revision:1}).record,'north-2');
   assert.equal(last.records().length,1);
+});
+
+test('in-transit handover locks the unit at every counter until the new desk accepts',t=>{
+  const model=fixture(t);
+  const north=operator(model,'north');
+  const south=operator(model,'south');
+  const wide=operator(model,'wide');
+  north.choose('iris-east');
+  north.window(1,19);
+  const handed=north.handover('south');
+  assert.equal(handed.state,'handover');
+  const transit=model.work('north');
+  assert.equal(transit.target,'south');
+  assert.equal(transit.device,'iris-east');
+  assert.deepEqual(transit.window,{from:1,through:19});
+  assert.equal(model.rooms().find(row=>row.id==='north').handover.target,'south');
+
+  refused('compatibility',()=>south.choose('iris-east'));
+  refused('compatibility',()=>wide.choose('iris-east'));
+  refused('transit',()=>north.choose('sparrow'));
+  refused('transit',()=>north.window(0,24));
+  refused('transit',()=>north.cancel());
+  refused('transit',()=>north.sign());
+  refused('transit',()=>model.sample('north',{from:0,through:5}));
+  for (const id of ['north','south','wide'])
+    assert.equal(model.devices(id,'captions').find(row=>row.id==='iris-east').ready,id==='north');
+
+  const view=model.inspect('iris-east');
+  assert.deepEqual(view.holder,{id:'north',name:'北窗体验位',target:{id:'south',name:'南桌体验位'}});
+  assert.equal(view.counters.available,0);
+  assert.ok(view.stations.every(desk=>desk.checks.every(check=>!check.available)));
+  assert.deepEqual(model.inventory('held').map(row=>row.id),['iris-east']);
+  assert.equal(model.inventory('ready').some(row=>row.id==='iris-east'),false);
+
+  const receipt=south.accept('north');
+  assert.equal(receipt.state,'idle');
+  assert.deepEqual(receipt.peers,[{id:'north',state:'idle',revision:4}]);
+  assert.equal(model.work('north').state,'idle');
+  assert.equal(model.work('north').device,null);
+  assert.equal(model.work('south').state,'idle');
+  assert.equal(model.inspect('iris-east').holder,null);
+  assert.equal(model.inspect('iris-east').counters.available,4);
+
+  const next=model.devices('south','captions').find(row=>row.id==='iris-east');
+  assert.equal(next.ready,true);
+  south.choose('iris-east');
+  assert.equal(model.inspect('iris-east').holder.id,'south');
+  assert.deepEqual(model.timeline('north').map(row=>row.kind),['choose','window','handover','accept']);
+  assert.deepEqual(model.timeline('south').map(row=>row.kind),['accept','choose']);
+  assert.equal(model.timeline('north').at(-1).target,'south');
+  assert.equal(model.timeline('south')[0].source,'north');
+  assert.equal(model.timeline('south')[0].unit,'iris-east');
+});
+
+test('resubmitting the acceptance retrieves the original receipt',t=>{
+  const model=fixture(t);
+  const north=operator(model,'north');
+  north.choose('iris-east');
+  north.handover('south');
+  const input={source:'north',device:'iris-east',revision:model.work('south').revision};
+  const first=model.dispatch('south','accept','accept-once',input);
+  assert.equal(first.reused,false);
+  assert.deepEqual(first.peers,[{id:'north',state:'idle',revision:3}]);
+  const replay=model.dispatch('south','accept','accept-once',input);
+  assert.deepEqual(replay,{...first,reused:true});
+  refused('different_order',()=>model.dispatch('south','accept','accept-once',{...input,device:'sparrow'}));
+  assert.equal(model.work('south').revision,1);
+  assert.equal(model.work('north').revision,3);
+  assert.equal(model.inspect('iris-east').holder,null);
+});
+
+test('failed reception returns the unit to the original counter with the trial intact',t=>{
+  const model=fixture(t);
+  const north=operator(model,'north');
+  const south=operator(model,'south');
+  north.choose('iris-east');
+  north.window(1,19);
+  north.handover('south');
+  south.choose('sparrow');
+  refused('busy',()=>south.accept('north'));
+  const returned=south.sendBack('north','iris-east');
+  assert.equal(returned.state,'held');
+  assert.deepEqual(returned.peers,[{id:'north',state:'held',revision:4}]);
+  const work=model.work('north');
+  assert.equal(work.state,'held');
+  assert.equal(work.device,'iris-east');
+  assert.deepEqual(work.window,{from:1,through:19});
+  assert.equal(model.inspect('iris-east').holder.id,'north');
+  assert.equal(model.inspect('iris-east').holder.target,undefined);
+  assert.equal(model.devices('south','captions').find(row=>row.id==='iris-east').ready,false);
+  assert.equal(model.devices('north','captions').find(row=>row.id==='iris-east').ready,true);
+
+  north.window(0,24);
+  const signed=north.sign();
+  assert.equal(signed.record,'north-6');
+  assert.equal(model.signed('north-6').desk,'north');
+  assert.deepEqual(model.timeline('north').map(row=>row.kind),
+    ['choose','window','handover','return','window','sign']);
+  assert.deepEqual(model.timeline('south').map(row=>row.kind),['choose','return']);
+  assert.equal(model.timeline('south').at(-1).source,'north');
+});
+
+test('the original counter can recall an in-transit handover',t=>{
+  const model=fixture(t);
+  const north=operator(model,'north');
+  north.choose('iris-east');
+  north.handover('south');
+  const recalled=north.sendBack();
+  assert.equal(recalled.state,'held');
+  assert.equal(model.work('north').device,'iris-east');
+  assert.equal(model.inspect('iris-east').holder.id,'north');
+  assert.deepEqual(model.timeline('north').map(row=>row.kind),['choose','handover','return']);
+  refused('path',()=>north.sendBack());
+  refused('path',()=>operator(model,'south').sendBack());
+});
+
+test('both counters can register and receive a handover in either direction',t=>{
+  const model=fixture(t);
+  const north=operator(model,'north');
+  const south=operator(model,'south');
+  south.choose('sparrow','gestures');
+  south.handover('north');
+  assert.equal(model.work('south').state,'handover');
+  assert.equal(model.inspect('sparrow').holder.target.id,'north');
+  refused('compatibility',()=>north.choose('sparrow','gestures'));
+  const receipt=north.accept('south','sparrow');
+  assert.equal(receipt.state,'idle');
+  assert.deepEqual(receipt.peers,[{id:'south',state:'idle',revision:3}]);
+  assert.equal(model.inspect('sparrow').holder,null);
+  assert.equal(model.devices('north','gestures').find(row=>row.id==='sparrow').ready,false);
+  assert.equal(model.devices('south','gestures').find(row=>row.id==='sparrow').ready,true);
+  south.choose('sparrow','gestures');
+  assert.equal(model.inspect('sparrow').holder.id,'south');
+  assert.deepEqual(model.timeline('south').map(row=>row.kind),['choose','handover','accept','choose']);
+  assert.deepEqual(model.timeline('north').map(row=>row.kind),['accept']);
+});
+
+test('handover paths are validated and only the registered path can proceed',t=>{
+  const model=fixture(t);
+  const north=operator(model,'north');
+  const south=operator(model,'south');
+  const wide=operator(model,'wide');
+  refused('idle',()=>north.handover('south'));
+  north.choose('iris-east');
+  refused('target',()=>north.handover('north'));
+  refused('desk',()=>north.handover('absent'));
+  north.handover('south');
+  refused('transit',()=>north.handover('wide'));
+  refused('path',()=>wide.accept('north','iris-east'));
+  refused('path',()=>wide.sendBack('north','iris-east'));
+  refused('path',()=>south.accept('north','sparrow'));
+  refused('unit',()=>south.accept('north','unknown'));
+  refused('desk',()=>south.accept('absent','iris-east'));
+  south.accept('north','iris-east');
+  refused('path',()=>south.accept('north','iris-east'));
+  assert.equal(model.inspect('iris-east').holder,null);
+});
+
+test('signed reports and timelines still distinguish experience and return locations',t=>{
+  const model=fixture(t);
+  const north=operator(model,'north');
+  const south=operator(model,'south');
+  north.choose('iris-east');
+  const signed=north.sign();
+  assert.equal(model.signed(signed.record).desk,'north');
+  north.choose('iris-east');
+  north.handover('south');
+  south.accept('north','iris-east');
+  assert.equal(model.signed(signed.record).desk,'north');
+  assert.equal(model.signed(signed.record).summary.counts.valid,4);
+  assert.deepEqual(model.timeline('north').map(row=>row.kind),
+    ['choose','sign','choose','handover','accept']);
+  assert.deepEqual(model.timeline('south').map(row=>row.kind),['accept']);
+  assert.equal(model.timeline('south')[0].source,'north');
+  assert.equal(model.timeline('north').at(-1).target,'south');
+});
+
+test('in-transit handover survives a reopen and settles on the registered path',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'bench-handover-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const path=join(directory,'bench.sqlite');
+  const first=experience(path);
+  first.dispatch('north','choose','h-choose',{device:'iris-east',scenario:'captions',revision:0});
+  first.dispatch('north','handover','h-handover',{target:'south',revision:1});
+  first.close();
+
+  const second=experience(path);
+  try {
+    assert.equal(second.work('north').state,'handover');
+    assert.equal(second.inspect('iris-east').holder.target.id,'south');
+    const blocked=second.dispatch.bind(second);
+    assert.throws(()=>blocked('south','choose','h-blocked',{device:'iris-east',scenario:'captions',revision:0}),
+      error=>error.code==='compatibility');
+    const receipt=second.dispatch('south','accept','h-accept',{source:'north',device:'iris-east',revision:0});
+    assert.deepEqual(receipt.peers,[{id:'north',state:'idle',revision:3}]);
+  } finally {second.close();}
+
+  const last=fixture(t,path);
+  assert.equal(last.work('north').state,'idle');
+  assert.equal(last.inspect('iris-east').holder,null);
+  const replay=last.dispatch('south','accept','h-accept',{source:'north',device:'iris-east',revision:0});
+  assert.equal(replay.reused,true);
+  assert.equal(replay.peers[0].state,'idle');
 });

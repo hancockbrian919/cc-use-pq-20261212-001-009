@@ -10,9 +10,10 @@ let sending=false;
 
 async function lobby() {
   const rooms=await get('rooms');
+  const states={idle:'可办理',held:'体验中',handover:'交接途中'};
   overview.replaceChildren(...rooms.map(row=>box(
     heading(3,row.title),
-    p(row.state==='held'?'体验中':'可办理',{'data-room-state':row.id}),
+    p(states[row.state]??row.state,{'data-room-state':row.id}),
     action(button('打开体验位',()=>open('room',row.id),{'data-open':row.id})),
   )));
 }

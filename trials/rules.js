@@ -38,6 +38,7 @@ export function requireUnit(id) {
 }
 
 export function requireHeld(trial) {
+  ensure(trial.state!=='handover',409,'transit','样机正在交接途中，请先完成接收或退回交接');
   ensure(trial.state==='held',409,'idle','先选定并领取样机');
   return trial;
 }
@@ -54,6 +55,7 @@ export function windowFor(scenario,input) {
 }
 
 export function choose(trial, input, occupied) {
+  ensure(trial.state!=='handover',409,'transit','交接途中，请先完成接收或退回交接');
   const desk=requireDesk(trial.id);
   const scenario=requireScenario(input.scenario);
   const device=requireUnit(input.device);
@@ -61,6 +63,13 @@ export function choose(trial, input, occupied) {
   ensure(fit.ready,409,'compatibility','无法领取这台样机',{reasons:fit.reasons});
   return {...trial,state:'held',scenario:scenario.id,device:device.id,
     window:{from:0,through:scenario.range}};
+}
+
+export function handover(trial, input) {
+  requireHeld(trial);
+  const target=requireDesk(input.target);
+  ensure(target.id!==trial.id,422,'target','交接目标须是另一处体验位');
+  return {...trial,state:'handover',target:target.id};
 }
 
 export function attempt(trial,window) {

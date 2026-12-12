@@ -18,6 +18,13 @@ export async function room(host,id,events) {
     await trial(detail,work,events);
     return;
   }
+  if(work.state==='handover') {
+    const {transit}=await import('./trial.js');
+    if(events.signal.aborted) return;
+    host.replaceChildren(label,action(history),detail);
+    transit(detail,work,events);
+    return;
+  }
   let local;
   const field=select('scenario',work.scenarios.map(row=>({...row,disabled:!row.supported})),refresh);
   field.value=work.scenarios.find(row=>row.supported).id;
@@ -41,6 +48,18 @@ export async function room(host,id,events) {
       if(!signal.aborted) detail.textContent=error.message;
     }
   }
-  host.replaceChildren(label,box(heading(3,'体验任务'),field),action(history),detail);
+  const incoming=(work.incoming??[]).map(row=>item(
+    heading(3,row.deviceTitle),
+    p(row.sourceTitle+' 登记的归还待接收',{'data-incoming':row.device}),
+    action(
+      button('确认接收',()=>events.dispatch(id,'accept',
+        {source:row.source,device:row.device,revision:work.revision}),{'data-accept':row.device}),
+      button('退回交接',()=>events.dispatch(id,'return',
+        {source:row.source,device:row.device,revision:work.revision}),
+        {class:'secondary','data-return':row.device}),
+    ),
+  ));
+  host.replaceChildren(label,box(heading(3,'体验任务'),field),
+    ...(incoming.length?[box(heading(3,'待接收交接'),list(incoming))]:[]),action(history),detail);
   await refresh();
 }
